@@ -4,7 +4,7 @@ namespace Apps.Akeneo.Helper.Polling;
 
 public static class PollingBatchHelper
 {
-    public const int MaxBatchSize = 2;
+    public const int MaxBatchSize = 100;
 
     public static (List<T> Batch, DateAndProcessedIdsMemory Memory) TakeNextBatch<T>(
         this IEnumerable<T> items,
