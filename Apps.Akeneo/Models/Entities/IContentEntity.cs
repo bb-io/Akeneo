@@ -1,9 +1,9 @@
-﻿namespace Apps.Akeneo.Models.Entities
+﻿namespace Apps.Akeneo.Models.Entities;
+
+public interface IContentEntity
 {
-    public interface IContentEntity
-    {
-        public string Id { get; set; }
-        public Dictionary<string, ProductValueEntity[]> Values { get; set; }
-        public DateTime Created { get; set; }
-    }
+    public string Id { get; set; }
+    public Dictionary<string, ProductValueEntity[]> Values { get; set; }
+    public DateTime Created { get; set; }
+    public DateTime? Updated { get; set; }
 }

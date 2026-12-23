@@ -37,9 +37,9 @@ public class ContentPollingTests : TestBase
     public async Task OnContentCreated_ReturnsContent()
     {
         // Arrange
-        var request = new PollingEventRequest<DateMemory>
+        var request = new PollingEventRequest<DateAndProcessedIdsMemory>
         {
-            Memory = new DateMemory { LastInteractionDate = DateTime.UtcNow - TimeSpan.FromHours(1) }
+            Memory = new DateAndProcessedIdsMemory { LastInteractionDate = DateTime.UtcNow - TimeSpan.FromHours(1) }
         };
         var contentTypes = new ContentTypesRequest { ContentTypes = [] };
 

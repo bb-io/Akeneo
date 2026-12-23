@@ -1,34 +1,37 @@
 ﻿using Apps.Akeneo.Extensions;
-using Apps.Akeneo.Helper;
+using Apps.Akeneo.Helper.Polling;
 using Apps.Akeneo.Invocables;
 using Apps.Akeneo.Models.Request;
 using Apps.Akeneo.Models.Request.Content;
+using Apps.Akeneo.Models.Response.Content;
 using Apps.Akeneo.Polling.Models.Memory;
 using Apps.Akeneo.Polling.Models.Request;
-using Apps.Akeneo.Polling.Models.Response;
 using Apps.Akeneo.Services.Content;
 using Blackbird.Applications.Sdk.Common.Invocation;
 using Blackbird.Applications.Sdk.Common.Polling;
 using Blackbird.Applications.SDK.Blueprints;
+using Blackbird.Applications.Sdk.Common;
 
 namespace Apps.Akeneo.Polling;
 
 [PollingEventList("Content")]
 public class ContentPollingList(InvocationContext invocationContext) : AkeneoInvocable(invocationContext)
 {
-    private readonly ContentServiceFactory _factory = new(invocationContext, default!);
+    private readonly ContentServiceFactory _factory = new(invocationContext, null!);
 
-    [BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdatedMultiple)]
+    [MultipleEvents, BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdated)]
     [PollingEvent("On content created or updated", 
         "This event triggers whenever a content of an existing item is updated or a new item with content is created")]
-    public async Task<PollingEventResponse<HashMemory, OnContentCreatedOrUpdatedResponse>> OnContentCreatedOrUpdated(
+    public async Task<PollingEventResponse<HashMemory, List<GetContentResponse>>> OnContentCreatedOrUpdated(
         PollingEventRequest<HashMemory> input,
         [PollingEventParameter] ContentTypesRequest contentTypesInput,
         [PollingEventParameter] ContentFilter filter,
         [PollingEventParameter] LocaleRequest localeInput)
     {
         if (input.Memory is null)
-            return PollingHelper.NoFlight<OnContentCreatedOrUpdatedResponse>(input.Memory);
+            return new() { FlyBird = false, Memory = new() { LastInteractionDate = DateTime.UtcNow } };
+        
+        var pollStartedAt = DateTime.UtcNow;
         
         contentTypesInput.ApplyDefaultValues();
         var services = _factory.GetContentServices(contentTypesInput.ContentTypes!);
@@ -40,36 +43,38 @@ public class ContentPollingList(InvocationContext invocationContext) : AkeneoInv
         };
         
         var results = await services.ExecuteMany(searchInput, localeInput);
-        var triggeredModels = PollingFilterHelper.GetChangedEntities(results, input.Memory, localeInput.Locale);
+        var batch = results.TakeChangedEntities(input.Memory, localeInput.Locale, pollStartedAt);
 
-        if (triggeredModels.Count == 0)
-            return PollingHelper.NoFlight<OnContentCreatedOrUpdatedResponse>(input.Memory);
-
-        var castedResults = triggeredModels.CastToEntities(localeInput.Locale).ToList();
-        return PollingHelper.TriggerFlight<OnContentCreatedOrUpdatedResponse>(new(castedResults), input.Memory);
+        return new()
+        {
+            FlyBird = batch.Count > 0,
+            Result = batch.CastToEntities(localeInput.Locale).ToList(),
+            Memory = input.Memory
+        };
     }
     
-    [PollingEvent("On content created", "This event triggers whenever new content is created")]
-    public async Task<PollingEventResponse<DateMemory, OnContentCreatedOrUpdatedResponse>> OnContentCreated(
-        PollingEventRequest<DateMemory> input,
+    [MultipleEvents, PollingEvent("On content created", "This event triggers whenever new content is created")]
+    public async Task<PollingEventResponse<DateAndProcessedIdsMemory, List<GetContentResponse>>> OnContentCreated(
+        PollingEventRequest<DateAndProcessedIdsMemory> input,
         [PollingEventParameter] ContentTypesRequest contentTypesInput)
     {
         if (input.Memory is null)
-            return PollingHelper.NoFlight<OnContentCreatedOrUpdatedResponse>();
+            return new() { FlyBird = false, Memory = new() { LastInteractionDate = DateTime.UtcNow } };
     
         contentTypesInput.ApplyDefaultValues();
         var services = _factory.GetContentServices(contentTypesInput.ContentTypes!);
-        var searchInput = new SearchContentRequest { CreatedAfter = input.Memory.LastInteractionDate };
         
+        // Akeneo has no ">=". Step back a second to get items sharing the saved timestamp
+        var searchInput = new SearchContentRequest { CreatedAfter = input.Memory.LastInteractionDate.AddSeconds(-1) };
         var results = await services.ExecuteMany(searchInput, new LocaleRequest());
-        var genuinelyNewItems = results
-            .Where(x => x.Created > input.Memory.LastInteractionDate)
-            .ToList();
+        
+        var (batch, memory) = results.TakeNextBatch(input.Memory, x => x.Created, x => x.Id);
 
-        if (genuinelyNewItems.Count == 0)
-            return PollingHelper.NoFlight<OnContentCreatedOrUpdatedResponse>();
-
-        var castedResults = genuinelyNewItems.CastToEntities(string.Empty).ToList();
-        return PollingHelper.TriggerFlight<OnContentCreatedOrUpdatedResponse>(new(castedResults));
+        return new()
+        {
+            FlyBird = batch.Count > 0,
+            Result = batch.CastToEntities(string.Empty).ToList(),
+            Memory = memory
+        };
     }
 }
